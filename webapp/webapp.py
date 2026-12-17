@@ -1,4 +1,4 @@
-from pathlib import Path
+import re
 from string import Template
 from decimal import Decimal
 
@@ -6,13 +6,29 @@ from flask import Flask, render_template, redirect, request, jsonify, Response, 
 
 from creds import Credentials
 from store import Store
-from weatherApi import WeatherApi
+from weatherApi import CityNotFound, WeatherApi, WeatherError, WeatherTimeout
 
 app = Flask(__name__)
 
 credentials = Credentials()
 store = Store(username=credentials.redis_username, password=credentials.redis_password)
 weatherApi = WeatherApi(store)
+
+
+@app.errorhandler(WeatherError)
+def weather_error(error):
+    if isinstance(error, CityNotFound):
+        return jsonify(error="City not found"), 404
+    if isinstance(error, WeatherTimeout):
+        return jsonify(error="Weather service timed out"), 504
+    return jsonify(error="Weather service unavailable"), 502
+
+
+@app.before_request
+def validate_city_id():
+    if request.view_args and "location_key" in request.view_args:
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", request.view_args["location_key"]):
+            return jsonify(error="Invalid city ID"), 400
 
 
 @app.route('/')
@@ -49,11 +65,17 @@ def main(user_id):
 
 @app.route('/city/search/')
 def search_city():
-    query = request.args.get('q', '', type=str)
-    if len(query) > 3:
-        result = weatherApi.search_city(query).get("results", [])
-        data = {"results": [{"id": v["id"], "text": "{city}({country})".format(city=v['name'], country=v['country_code'])} for v in result]}
-        return jsonify(data)
+    query = request.args.get('q', '').strip()
+    if len(query) < 4:
+        return jsonify(results=[])
+    if len(query) > 100:
+        return jsonify(error="Search query exceeds 100 characters"), 400
+    places = weatherApi.search_city(query).get("results", [])
+    return jsonify(results=[
+        {"id": place["id"], "text": f"{place['name']}({place['country_code']})"
+         if place.get("country_code") else place["name"]}
+        for place in places
+    ])
 
 
 @app.route('/<user_id>/city/<location_key>/add/')
@@ -63,7 +85,7 @@ def add_city(user_id, location_key):
         store.add_user_city(user_id, city)
         return redirect(url_for('main', user_id=user_id))
     else:
-        redirect("/", code=302)
+        return redirect("/", code=302)
 
 
 @app.route('/<user_id>/city/<location_key>/del/')
@@ -72,7 +94,7 @@ def del_city(user_id, location_key):
         store.del_user_city(user_id, location_key)
         return redirect(url_for('main', user_id=user_id))
     else:
-        redirect("/", code=302)
+        return redirect("/", code=302)
 
 
 @app.route('/icon/<location_key>/')
@@ -81,7 +103,7 @@ def forecast_icon(location_key):
 
     forecast = weatherApi.get_day_forecast(city["latitude"], city["longitude"])
     icon_num =  forecast['daily']['weathercode'][0]
-    with open("static/icons/{num}.svg".format(num=icon_num)) as icon:
+    with app.open_resource(f"static/icons/{icon_num}.svg", mode="r") as icon:
         icon_data = Template(icon.read())
         result = icon_data.substitute(min='{0: >2}'.format(str(round(Decimal(forecast['daily']['temperature_2m_min'][0])))),
                                       max=str(round(Decimal(forecast['daily']['temperature_2m_max'][0]))))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 import logging
-from pathlib import Path
+from math import isfinite
 
 import requests
 import json
@@ -9,6 +9,28 @@ import json
 from store import Store
 
 __author__ = 'mejty'
+
+
+class WeatherError(Exception):
+    """Open-Meteo did not return usable data."""
+
+
+class WeatherTimeout(WeatherError):
+    pass
+
+
+class CityNotFound(WeatherError):
+    pass
+
+
+def _number(value):
+    return type(value) is int or (type(value) is float and isfinite(value))
+
+
+def _valid_place(place):
+    return (isinstance(place, dict) and type(place.get("id")) is int
+            and place["id"] > 0 and isinstance(place.get("name"), str)
+            and bool(place["name"]))
 
 
 class WeatherApi(object):
@@ -55,16 +77,54 @@ class WeatherApi(object):
         self.geocoding_get_url = "https://geocoding-api.open-meteo.com/v1/get"
         self.logger = logging.getLogger(__name__)
 
+    def _validate(self, url, data, params):
+        if not isinstance(data, dict) or data.get("error"):
+            raise WeatherError()
+        if url == self.geocoding_url:
+            results = data.get("results", [])
+            if not isinstance(results, list) or not all(map(_valid_place, results)):
+                raise WeatherError()
+        elif url == self.geocoding_get_url:
+            if not data:
+                raise CityNotFound()
+            if (not _valid_place(data) or str(data["id"]) != str(params["id"])
+                    or not _number(data.get("latitude")) or abs(data["latitude"]) > 90
+                    or not _number(data.get("longitude")) or abs(data["longitude"]) > 180):
+                raise WeatherError()
+        else:
+            daily = data.get("daily")
+            fields = ("time", "weathercode", "temperature_2m_min", "temperature_2m_max")
+            if not isinstance(daily, dict) or not all(
+                isinstance(daily.get(key), list) and daily[key] for key in fields
+            ):
+                raise WeatherError()
+            if (not isinstance(daily["time"][0], str)
+                    or type(daily["weathercode"][0]) is not int
+                    or not all(_number(daily[key][0]) for key in fields[2:])):
+                raise WeatherError()
+
     def _make_request(self, url, ex, **kwargs):
-        argumnets = json.dumps(kwargs, sort_keys=True)
-        cached = self._store.get_cached_request(url, argumnets)
-        if cached:
-            self.logger.debug("cached")
-            return cached
-        result = requests.get(url, params=kwargs)
-        result.raise_for_status()
-        result = result.json()
-        self._store.cache_request(url, argumnets, result, ex)
+        arguments = json.dumps(kwargs, sort_keys=True)
+        cached = self._store.get_cached_request(url, arguments)
+        if cached is not None:
+            try:
+                self._validate(url, cached, kwargs)
+            except WeatherError:
+                self.logger.warning("Ignoring invalid cached weather response")
+            else:
+                return cached
+        try:
+            response = requests.get(url, params=kwargs, timeout=(3, 8))
+            if url == self.geocoding_get_url and response.status_code in (400, 404):
+                raise CityNotFound()
+            response.raise_for_status()
+            result = response.json()
+        except requests.Timeout as exc:
+            raise WeatherTimeout() from exc
+        except (requests.RequestException, ValueError) as exc:
+            raise WeatherError() from exc
+        self._validate(url, result, kwargs)
+        self._store.cache_request(url, arguments, result, ex)
         return result
 
     def search_city(self, query, language_code="cs"):
@@ -75,7 +135,8 @@ class WeatherApi(object):
 
     def get_day_forecast(self, latitude, longitude):
         result = self._make_request(self.url, ex=self.FORECAST_TTL, latitude=latitude, longitude=longitude, daily="weathercode,temperature_2m_max,temperature_2m_min", forecast_days="1", timezone="auto")
-        result['daily']['weathercode'] = [self.WMO_TO_ACCUWEATHER_ICON.get(code, 1) for code in result['daily']['weathercode']] 
+        code = result["daily"]["weathercode"][0]
+        result["daily"]["weathercode"] = [self.WMO_TO_ACCUWEATHER_ICON.get(code, 1)]
         return result
 
 
