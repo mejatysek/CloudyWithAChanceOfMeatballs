@@ -9,8 +9,8 @@ __author__ = 'mejty'
 
 class Store(object):
 
-    def __init__(self, db=4):
-        self._redis = redis.StrictRedis(db=db)
+    def __init__(self, db=4, *, username=None, password=None):
+        self._redis = redis.StrictRedis(db=db, username=username, password=password)
 
     def _prepare_key(self, prefix, key):
         return "cloudy:{prefix}:{key}".format(prefix=prefix, key=key)

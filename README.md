@@ -30,11 +30,15 @@ Api provide weather icon's with embeded temperature and forecast's for user's ci
 App deloyed at [via.mejty.cz](https://via.mejty.cz/).
 
 For deploy own copy use any of [Flask deploy options](https://flask.palletsprojects.com/en/stable/deploying/).
-Before run app is necesary add credential file to `webapp/credentials.json` with your Google maps API keys.
+Create `webapp/credentials.json` outside version control. For local Redis without
+authentication, omit both Redis fields. In production, use a dedicated Redis
+ACL user with access to `cloudy:*` keys.
 
 ### Credentials file
 ```json
 {
-  "maps": "$YourAcuWeatherApiKey",
+  "maps": "YOUR_GOOGLE_MAPS_KEY",
+  "redis_username": "cloudy",
+  "redis_password": "YOUR_REDIS_PASSWORD"
 }
 ```

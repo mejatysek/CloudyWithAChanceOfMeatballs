@@ -10,8 +10,8 @@ from weatherApi import WeatherApi
 
 app = Flask(__name__)
 
-store = Store()
 credentials = Credentials()
+store = Store(username=credentials.redis_username, password=credentials.redis_password)
 weatherApi = WeatherApi(store)
 
 
