@@ -13,6 +13,10 @@ __author__ = 'mejty'
 
 class WeatherApi(object):
 
+    SEARCH_TTL = 24 * 60 * 60
+    CITY_TTL = 30 * 24 * 60 * 60
+    FORECAST_TTL = 4 * 60 * 60
+
     WMO_TO_ACCUWEATHER_ICON = {
     0: 1,   # Clear sky -> Sunny
     1: 2,   # Mainly clear -> Mostly Sunny
@@ -64,13 +68,13 @@ class WeatherApi(object):
         return result
 
     def search_city(self, query, language_code="cs"):
-        return self._make_request(self.geocoding_url, None, name=query, language=language_code)
+        return self._make_request(self.geocoding_url, ex=self.SEARCH_TTL, name=query, language=language_code)
 
     def get_city_by_id(self, city_id, language_code="cs"):
-        return self._make_request(self.geocoding_get_url, None, id=city_id, language=language_code)
+        return self._make_request(self.geocoding_get_url, ex=self.CITY_TTL, id=city_id, language=language_code)
 
     def get_day_forecast(self, latitude, longitude):
-        result = self._make_request(self.url, ex=60 * 60 * 4, latitude=latitude, longitude=longitude, daily="weathercode,temperature_2m_max,temperature_2m_min", forecast_days="1", timezone="auto")
+        result = self._make_request(self.url, ex=self.FORECAST_TTL, latitude=latitude, longitude=longitude, daily="weathercode,temperature_2m_max,temperature_2m_min", forecast_days="1", timezone="auto")
         result['daily']['weathercode'] = [self.WMO_TO_ACCUWEATHER_ICON.get(code, 1) for code in result['daily']['weathercode']] 
         return result
 
